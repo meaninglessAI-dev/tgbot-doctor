@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tgbot-doctor"
+version = "0.1.0"
+description = "Diagnose why a Telegram bot is quiet — webhook vs polling, delivery errors, pending updates, privacy mode. Read-only, token never printed."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "meaninglessAI" }]
+keywords = ["telegram", "bot", "webhook", "polling", "diagnostics", "doctor"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Communications :: Chat",
+    "Topic :: Software Development :: Debuggers",
+]
+dependencies = []
+
+[project.scripts]
+tgbot-doctor = "tgbot_doctor.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/meaninglessAI-dev/tgbot-doctor"
+Repository = "https://github.com/meaninglessAI-dev/tgbot-doctor"
+Issues = "https://github.com/meaninglessAI-dev/tgbot-doctor/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
