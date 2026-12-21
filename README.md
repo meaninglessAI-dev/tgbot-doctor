@@ -128,7 +128,7 @@ pip install -e . pytest
 pytest
 ```
 
-40 tests cover the diagnosis rules with fake transports — no token or
+52 tests cover the diagnosis rules with fake transports — no token or
 network needed.
 
 ## Origin

@@ -278,3 +278,70 @@ def test_demo_uses_current_time_for_error_age():
     report = diagnose(demo_transport("webhook-failing"), expect="webhook",
                       now=time.time())
     assert any("delivery is failing" in t for t in titles(report, FAIL))
+
+
+# --- v0.1.1 audit fixes ---
+
+def test_expect_url_trailing_slash_and_default_port_match():
+    hook = {"url": "https://bot.example.com/telegram",
+            "pending_update_count": 0}
+    for expected in ("https://bot.example.com/telegram/",
+                     "https://BOT.example.com:443/telegram"):
+        report = diagnose(transport(hook=hook), expect="webhook",
+                          expect_url=expected, now=NOW)
+        assert not any("not the one you expected" in t
+                       for t in titles(report, FAIL))
+
+
+def test_expect_url_genuinely_different_still_fails():
+    hook = {"url": "https://bot.example.com/telegram",
+            "pending_update_count": 0}
+    report = diagnose(transport(hook=hook), expect="webhook",
+                      expect_url="https://bot.example.com/other", now=NOW)
+    assert any("not the one you expected" in t for t in titles(report, FAIL))
+
+
+@pytest.mark.parametrize("url", [
+    "https://[::1]/telegram",
+    "https://169.254.10.5/telegram",
+    "https://100.64.1.1/telegram",
+    "https://myhost.local/telegram",
+    "https://bot.localhost/telegram",
+    "https://[fd00::1]/telegram",
+])
+def test_non_public_webhook_hosts_fail(url):
+    hook = {"url": url, "pending_update_count": 0}
+    report = diagnose(transport(hook=hook), expect="webhook", now=NOW)
+    assert any("private/local" in t for t in titles(report, FAIL))
+
+
+def test_embedded_credentials_in_webhook_url_warn():
+    hook = {"url": "https://user:secret@bot.example.com/telegram",
+            "pending_update_count": 0}
+    report = diagnose(transport(hook=hook), expect="webhook", now=NOW)
+    assert any("embedded credentials" in t for t in titles(report, WARN))
+
+
+def test_allowed_updates_not_warned_in_polling_mode():
+    hook = {"url": "", "pending_update_count": 0,
+            "allowed_updates": ["message"]}
+    report = diagnose(transport(hook=hook), expect="polling", now=NOW)
+    assert not any("allowed_updates" in t for t in titles(report, WARN))
+
+
+def test_expect_url_invalid_port_fails_instead_of_crashing():
+    hook = {"url": "https://bot.example.com/telegram",
+            "pending_update_count": 0}
+    for expected in ("https://bot.example.com:99999/telegram",
+                     "https://bot.example.com:abc/telegram"):
+        report = diagnose(transport(hook=hook), expect="webhook",
+                          expect_url=expected, now=NOW)
+        assert any("not the one you expected" in t
+                   for t in titles(report, FAIL))
+
+
+def test_registered_url_invalid_port_fails_instead_of_crashing():
+    hook = {"url": "https://bot.example.com:99999/telegram",
+            "pending_update_count": 0}
+    report = diagnose(transport(hook=hook), expect="webhook", now=NOW)
+    assert any("invalid port" in t for t in titles(report, FAIL))

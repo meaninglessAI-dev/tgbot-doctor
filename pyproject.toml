@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tgbot-doctor"
-version = "0.1.0"
+version = "0.1.1"
 description = "Diagnose why a Telegram bot is quiet — webhook vs polling, delivery errors, pending updates, privacy mode. Read-only, token never printed."
 readme = "README.md"
 requires-python = ">=3.10"

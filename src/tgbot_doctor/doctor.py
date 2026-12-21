@@ -7,6 +7,7 @@ included in a report, an error message, or JSON output.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
@@ -24,9 +25,52 @@ INFO = "info"
 _TOKEN_RE = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 _COMMAND_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 _TELEGRAM_WEBHOOK_PORTS = {443, 80, 88, 8443}
-_PRIVATE_HOST_RE = re.compile(
-    r"^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.0\.0\.0|\[::1\])"
-)
+def _is_non_public_host(host: str) -> bool:
+    """True for hosts Telegram's servers cannot deliver to.
+
+    Covers localhost / *.local names and any IP literal that is not
+    globally routable (loopback, RFC1918, link-local, CGNAT, ULA...).
+    urlparse strips the brackets from IPv6 hosts, so a regex looking
+    for "[::1]" would never match; parse the address instead.
+    """
+    host = host.lower().rstrip(".")
+    if host == "localhost" or host.endswith((".local", ".localhost")):
+        return True
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return False
+
+
+def _safe_port(parsed) -> tuple[Optional[int], bool]:
+    """(port, valid). urlparse raises ValueError on a bad port; a typo'd
+    --expect-url must read as a FAIL, not crash the doctor."""
+    try:
+        return parsed.port, True
+    except ValueError:
+        return None, False
+
+
+def _normalize_url(url: str) -> str:
+    """Canonical form for comparing registered vs expected webhook URL.
+
+    A trailing slash, host casing, or an explicit default port should
+    not read as "updates go somewhere else".
+    """
+    parsed = urllib.parse.urlparse(url.strip())
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if ":" in host:  # IPv6 literal needs its brackets back
+        host = f"[{host}]"
+    port, valid = _safe_port(parsed)
+    if not valid:
+        # Keep it distinct from any real URL so the comparison FAILs.
+        return f"{scheme}://{host}:invalid-port{parsed.path}"
+    if (scheme, port) in (("https", 443), ("http", 80)):
+        port = None
+    netloc = host if port is None else f"{host}:{port}"
+    path = parsed.path.rstrip("/") or "/"
+    return urllib.parse.urlunparse((scheme, netloc, path, "", parsed.query, ""))
 
 
 class ApiError(Exception):
@@ -272,7 +316,7 @@ def diagnose(transport: Transport, *, expect: str = "any",
                        "Delete it: call deleteWebhook, then start your poller. "
                        "Add drop_pending_updates=true to discard the backlog.")
             report.likely_cause = "A webhook is stealing updates from your polling bot."
-        if expect_url and url != expect_url:
+        if expect_url and _normalize_url(url) != _normalize_url(expect_url):
             report.add(FAIL, "Webhook URL is not the one you expected",
                        f"Registered: {url}\nExpected:   {expect_url}",
                        "Re-register with setWebhook using the expected URL, "
@@ -327,8 +371,10 @@ def diagnose(transport: Transport, *, expect: str = "any",
                        "This may be stale: Telegram does not clear it when "
                        "deliveries recover. Re-register the webhook to reset it.")
 
+    # allowed_updates is webhook config; in polling mode the
+    # poller's own getUpdates call decides, so don't warn there.
     allowed = hook.get("allowed_updates")
-    if allowed is not None:
+    if url and allowed is not None:
         missing = [u for u in ("message", "callback_query") if u not in allowed]
         if missing:
             report.add(WARN, "allowed_updates excludes " + ", ".join(missing),
@@ -409,12 +455,24 @@ def _check_webhook_url(report: Report, url: str) -> None:
                    f"Scheme is {parsed.scheme!r}; Telegram requires HTTPS.",
                    "Put the endpoint behind TLS and re-register.")
     host = parsed.hostname or ""
-    if _PRIVATE_HOST_RE.match(host):
+    if parsed.username or parsed.password:
+        report.add(WARN, "Webhook URL contains embedded credentials",
+                   "Anyone who sees this URL (logs, screenshots, issues) "
+                   "gets the username/password in it.",
+                   "Remove them and verify deliveries with the "
+                   "secret_token header instead.")
+    if _is_non_public_host(host):
         report.add(FAIL, "Webhook URL points at a private/local address",
                    f"Host {host!r} is not reachable from Telegram's servers.",
                    "Use a public hostname (deploy, or a tunnel for development).")
-    port = parsed.port
-    if port is not None and port not in _TELEGRAM_WEBHOOK_PORTS:
+    port, valid = _safe_port(parsed)
+    if not valid:
+        report.add(FAIL, "Webhook URL has an invalid port",
+                   "The port in the registered URL is not a valid "
+                   "port number, so Telegram cannot deliver to it.",
+                   "Re-register with setWebhook using a valid URL "
+                   "(port 443, 80, 88, or 8443).")
+    elif port is not None and port not in _TELEGRAM_WEBHOOK_PORTS:
         report.add(FAIL, f"Webhook port {port} is not supported by Telegram",
                    "Telegram only delivers to ports 443, 80, 88, and 8443.",
                    "Move the endpoint to 443 (or 8443) and re-register.")
